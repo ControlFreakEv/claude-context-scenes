@@ -4,7 +4,7 @@ A Claude Code mod with two animated backdrops that track how full your context w
 
 **HMI** — a dark plant-floor HMI screen with a stock blend chest (TK-101). The chest level is your context fill. The agitator turns, the pump spins and the flow lines run. A yellow high-level alarm shows at 80%, and a flashing red **HIGH LEVEL – COMPACT** banner at 95%. Beside the chest, two gauges show your plan's 5-hour and weekly limits, with when each resets.
 
-**UFO** — a night sky over Georgia pines. A UFO hovers with a tractor beam that matches its underside lights. As context fills, more cows leave the pasture and more ride the beam at once, and the UFO sags and wobbles under the load. Near the limit (85%) its lights and beam turn orange. Cowboy aliens on galloping horses swing lassos and herd the cows toward the beam, and a telemetry panel shows context and your plan's 5-hour and weekly limits.
+**UFO** — a night sky over Georgia pines. A UFO hovers with a tractor beam that matches its underside lights. As context fills, more cows leave the pasture and more ride the beam at once, and the UFO sags and wobbles under the load. Near the limit (85%) its lights and beam turn orange. Cowboy aliens on galloping horses swing lassos and herd the cows toward the beam. The row above the prompt shows context and your plan's 5-hour and weekly limits while the UFO is up.
 
 ## Install
 

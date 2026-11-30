@@ -352,28 +352,7 @@ function horseman(x: number, y: number, s: number, flip: boolean, ride: string, 
 </g></g></g></g>`
 }
 
-// The mothership's readout: context and the plan's two limits, with bars.
-function telemetry(context: number | null, limits: Limits, glow: string): string {
-  const row = (y: number, tag: string, value: number | null, reset: string) => {
-    const v = value === null ? null : Math.max(0, Math.min(100, value))
-    const color = v === null ? '#4d6a72' : v >= HH_ALARM ? '#ff4a4a' : v >= H_ALARM ? '#ffb02e' : glow
-    const shown = v === null ? '--.-' : fmt(v).toFixed(1)
-    const bar = v === null ? 0 : (236 * v) / 100
-
-    return `<text x="352" y="${y}" font-family="Consolas, monospace" font-size="15" fill="#9fdcd6" letter-spacing="2">${tag}</text><text x="592" y="${y}" text-anchor="end" font-family="Consolas, monospace" font-size="22" font-weight="700" fill="${color}">${shown}<tspan font-size="13" fill="#9fdcd6"> %</tspan></text><rect x="352" y="${y + 9}" width="240" height="10" rx="5" fill="#04121c" stroke="#1d5a5f"/><rect x="354" y="${y + 11}" width="${bar.toFixed(1)}" height="6" rx="3" fill="${color}"/><text x="352" y="${y + 36}" font-family="Consolas, monospace" font-size="12" fill="#6fa8a6">${reset}</text>`
-  }
-
-  return `<g>
-  <rect x="330" y="292" width="284" height="262" rx="14" fill="#03101c" fill-opacity="0.72" stroke="${glow}" stroke-opacity="0.55" stroke-width="2"/>
-  <text x="352" y="322" font-family="Consolas, monospace" font-size="13" fill="${glow}" letter-spacing="3">MOTHERSHIP TELEMETRY</text>
-  <line x1="352" y1="332" x2="592" y2="332" stroke="${glow}" stroke-opacity="0.4"/>
-  ${row(362, 'CONTEXT', context, 'CARGO HOLD')}
-  ${row(432, '5-HOUR', limits.five, resetLabel(limits.fiveReset, false))}
-  ${row(502, 'WEEKLY', limits.week, resetLabel(limits.weekReset, true))}
-</g>`
-}
-
-function ufoScene(raw: number | null, limits: Limits = NO_LIMITS): string {
+function ufoScene(raw: number | null): string {
   const p = clamp(raw ?? 0)
   const taken = Math.min(COWS, Math.floor(p / (100 / COWS)))
   const isHot = p >= UFO_HOT
@@ -587,9 +566,6 @@ ${field}
 ${posseFront}
 ${lifting}
 
-<!-- telemetry -->
-${telemetry(raw === null ? null : p, limits, lamp)}
-
 <!-- ufo -->
 <g transform="translate(1250 232)"><g class="hover"><g class="wobble">
   <ellipse cx="0" cy="10" rx="190" ry="48" fill="${lamp}" opacity="0.12" filter="url(#glow)"/>
@@ -695,7 +671,7 @@ export const register: Register = on => {
     const shown = pct === null ? 'no reading yet' : `${pct}%`
     return (
       <Svg
-        source={ufoScene(pct, await read($, limitsAtom))}
+        source={ufoScene(pct)}
         alt={`Night sky over Georgia pines with a hovering UFO; context at ${shown}`}
         isInteractive
       />
@@ -712,6 +688,35 @@ export const register: Register = on => {
     const label = isUfo ? 'UFO' : 'HMI'
     const cycle: SceneMode = isUfo ? 'hmi' : 'ufo'
 
+    // In the UFO scene the telemetry rides in this row, where every screen
+    // size can see it; the HMI keeps its gauges in the scene.
+    const readouts: [string, number | null, string][] = []
+    if (isUfo) {
+      const pct = await read($, percentAtom)
+      const limits = await read($, limitsAtom)
+      readouts.push(
+        ['CTX', pct, ''],
+        ['5H', limits.five, resetLabel(limits.fiveReset, false)],
+        ['WK', limits.week, resetLabel(limits.weekReset, true)],
+      )
+    }
+    const telemetry = readouts.map(([tag, value, reset]) => {
+      const color = value === null ? 'inactive' : value >= HH_ALARM ? 'error' : value >= H_ALARM ? 'warning' : 'success'
+      const shown = value === null ? '--' : `${fmt(value)}%`
+      const when = reset ? ` ${reset.replace('RESETS ', '↻ ')}` : ''
+
+      return (
+        <Text mono tabular>
+          {'  '}
+          <Text dimColor>{tag} </Text>
+          <Text color={color} weight="semibold">
+            {shown}
+          </Text>
+          <Text dimColor>{when}</Text>
+        </Text>
+      )
+    })
+
     return (
       <Box>
         <Text dimColor>Backdrop </Text>
@@ -723,6 +728,7 @@ export const register: Register = on => {
             await apply($)
           }}
         />
+        {telemetry}
       </Box>
     )
   })

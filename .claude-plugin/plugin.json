@@ -1,6 +1,6 @@
 {
   "name": "context-scenes",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Two animated backdrops that track context fill: an HMI blend chest by day, a UFO over Georgia pines by night, with a toggle.",
   "types": "./types/index.d.ts"
 }
