@@ -65,12 +65,12 @@ const LOOKS: Record<Scene, ThemeSetArgs> = {
   hmi: {
     colors: hmiColors.theme,
     overrideColorScheme: 'dark',
-    backdrop: { scene: 'hmi', glass: { blur: 12, tint: '#1c1f23', opacity: 0.66 } },
+    backdrop: { scene: 'hmi', glass: { blur: 4, tint: '#1c1f23', opacity: 0.4 } },
   },
   ufo: {
     colors: ufoColors.theme,
     overrideColorScheme: 'dark',
-    backdrop: { scene: 'ufo', glass: { blur: 14, tint: '#08132a', opacity: 0.62 } },
+    backdrop: { scene: 'ufo', glass: { blur: 4, tint: '#08132a', opacity: 0.4 } },
   },
 }
 
@@ -514,6 +514,11 @@ export const register: Register = on => {
       name: 'scene',
       description: 'Cycle the backdrop: auto, hmi, ufo (or name one)',
     })
+    // Seed the level now so the readout isn't blank until the next measure.
+    const { context } = await $.session.usage()
+    if (context.percent !== undefined) {
+      await update($, percentAtom, () => context.percent ?? null)
+    }
     applied = null
     await apply($)
     if (!ticking) {
