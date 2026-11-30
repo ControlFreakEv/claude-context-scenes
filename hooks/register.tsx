@@ -11,8 +11,8 @@ import { makeColors } from './make-colors.js'
 // the rest of the time. The band toggle cycles Auto, HMI and UFO.
 
 const PLUGIN = 'context-scenes'
-const percentAtom = atom({ plugin: PLUGIN, key: 'percent' } as const, null)
-const modeAtom = atom({ plugin: PLUGIN, key: 'mode' } as const, 'auto')
+const percentAtom = atom({ plugin: 'context-scenes', key: 'percent' } as const, null)
+const modeAtom = atom({ plugin: 'context-scenes', key: 'mode' } as const, 'auto')
 
 type Scene = 'hmi' | 'ufo'
 
@@ -484,22 +484,25 @@ ${lifting}
 
 // ---------- applying ----------
 
-export const register: Register = on => {
-  let applied: Scene | null = null
-  let ticking = false
+let applied: Scene | null = null
 
-  const apply = async ($: EngineInterface) => {
-    const mode = await read($, modeAtom)
-    const scene = pick(mode, await $.clock.now())
-    if (scene === applied) {
-      return
-    }
-    applied = scene
-    const set = await $.theme.set(LOOKS[scene])
-    if (!set.isDrawn) {
-      $.ui.log(`context-scenes: ${set.reason}`)
-    }
+// Top level, not inside register: the engine only lets $ be passed to
+// functions declared at the top of the module.
+async function apply($: EngineInterface) {
+  const mode = await read($, modeAtom)
+  const scene = pick(mode, await $.clock.now())
+  if (scene === applied) {
+    return
   }
+  applied = scene
+  const set = await $.theme.set(LOOKS[scene])
+  if (!set.isDrawn) {
+    $.ui.log(`context-scenes: ${set.reason}`)
+  }
+}
+
+export const register: Register = on => {
+  let ticking = false
 
   on('session.start', async ($, e, next) => {
     for (const line of [...hmiColors.problems, ...ufoColors.problems]) {
