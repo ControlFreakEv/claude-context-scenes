@@ -1,0 +1,5 @@
+{
+  "name": "claude-context-scenes",
+  "owner": { "name": "ControlFreakEv" },
+  "plugins": [{ "name": "context-scenes", "source": "./" }]
+}
