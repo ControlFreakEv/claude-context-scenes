@@ -1,18 +1,19 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, ThemeSetArgs } from 'claude-code'
 
-import type { SceneMode } from '../types'
+import type { Limits, SceneMode } from '../types'
 import { makeColors } from './make-colors.js'
 
 // Two backdrops that follow the context window's fill:
 //   hmi  a plant-floor HMI screen, a stock blend chest whose level is the fill
 //   ufo  a UFO over Georgia pines, taking one more cow per eighth of the fill
-// Auto shows the HMI on weekday working hours (6:00 to 18:00) and the night sky
-// the rest of the time. The band toggle cycles Auto, HMI and UFO.
+// The band toggle switches between HMI and UFO.
 
 const PLUGIN = 'context-scenes'
 const percentAtom = atom({ plugin: 'context-scenes', key: 'percent' } as const, null)
-const modeAtom = atom({ plugin: 'context-scenes', key: 'mode' } as const, 'auto')
+const NO_LIMITS: Limits = { five: null, week: null, fiveReset: null, weekReset: null }
+const limitsAtom = atom({ plugin: 'context-scenes', key: 'limits' } as const, NO_LIMITS)
+const modeAtom = atom({ plugin: 'context-scenes', key: 'mode' } as const, 'hmi')
 
 type Scene = 'hmi' | 'ufo'
 
@@ -76,21 +77,9 @@ const LOOKS: Record<Scene, ThemeSetArgs> = {
 
 // ---------- which scene ----------
 
-function autoScene(nowMs: number): Scene {
-  try {
-    const d = new Date(nowMs)
-    const day = d.getDay()
-    const hour = d.getHours()
-    const isWorkday = day >= 1 && day <= 5
-
-    return isWorkday && hour >= 6 && hour < 18 ? 'hmi' : 'ufo'
-  } catch {
-    return 'ufo'
-  }
-}
-
-function pick(mode: SceneMode, nowMs: number): Scene {
-  return mode === 'auto' ? autoScene(nowMs) : mode
+// Anything else stored (such as the old 'auto') falls back to the HMI.
+function pick(mode: string): Scene {
+  return mode === 'ufo' ? 'ufo' : 'hmi'
 }
 
 // ---------- scene drawing ----------
@@ -108,7 +97,40 @@ function seeded(seed: number) {
   }
 }
 
-function hmiScene(raw: number | null): string {
+type RateLimit = { kind: string; percentUsed: number; resetsAt?: string }
+
+function toLimits(list: RateLimit[]): Limits {
+  const five = list.find(l => l.kind === 'five_hour')
+  const week = list.find(l => l.kind === 'seven_day')
+
+  return {
+    five: five ? five.percentUsed : null,
+    week: week ? week.percentUsed : null,
+    fiveReset: five?.resetsAt ?? null,
+    weekReset: week?.resetsAt ?? null,
+  }
+}
+
+const DAYS = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT']
+
+function resetLabel(iso: string | null, withDay: boolean): string {
+  if (!iso) {
+    return ''
+  }
+  try {
+    const d = new Date(iso)
+    if (isNaN(d.getTime())) {
+      return ''
+    }
+    const hhmm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+
+    return `RESETS ${withDay ? DAYS[d.getDay()] + ' ' : ''}${hhmm}`
+  } catch {
+    return ''
+  }
+}
+
+function hmiScene(raw: number | null, limits: Limits = NO_LIMITS): string {
   const p = clamp(raw ?? 0)
   const level = p >= HH_ALARM ? 'hh' : p >= H_ALARM ? 'h' : 'ok'
   const status = level === 'hh' ? '#e01e1e' : level === 'h' ? '#f2c200' : '#22c03e'
@@ -153,6 +175,16 @@ function hmiScene(raw: number | null): string {
 
   const numeric = (x: number, y: number, tag: string, value: string, unit: string) =>
     `<g><text x="${x}" y="${y - 6}" font-family="Arial, Helvetica, sans-serif" font-size="13" fill="#c9cdd1">${tag}</text><rect x="${x}" y="${y}" width="118" height="28" fill="#08090a" stroke="#3a4046"/><text x="${x + 108}" y="${y + 20}" text-anchor="end" font-family="Consolas, monospace" font-size="17" fill="#3cf05a">${value} <tspan fill="#9aa0a6" font-size="12">${unit}</tspan></text></g>`
+
+  // A plan-limit readout: tag, value box, a fill bar and when it resets.
+  const gauge = (x: number, y: number, tag: string, value: number | null, reset: string) => {
+    const v = value === null ? null : Math.max(0, Math.min(100, value))
+    const color = v === null ? '#5a6066' : v >= HH_ALARM ? '#e01e1e' : v >= H_ALARM ? '#f2c200' : '#22c03e'
+    const shown = v === null ? '---.-' : fmt(v).toFixed(1)
+    const bar = v === null ? 0 : (114 * v) / 100
+
+    return `<g><text x="${x}" y="${y - 6}" font-family="Arial, Helvetica, sans-serif" font-size="13" fill="#c9cdd1">${tag}</text><rect x="${x}" y="${y}" width="118" height="28" fill="#08090a" stroke="#3a4046"/><text x="${x + 108}" y="${y + 20}" text-anchor="end" font-family="Consolas, monospace" font-size="17" fill="${color}">${shown} <tspan fill="#9aa0a6" font-size="12">%</tspan></text><rect x="${x}" y="${y + 33}" width="118" height="8" fill="#0f1215" stroke="#3a4046"/><rect x="${x + 2}" y="${y + 35}" width="${bar.toFixed(1)}" height="4" fill="${color}"/><text x="${x}" y="${y + 56}" font-family="Arial, Helvetica, sans-serif" font-size="11" fill="#9aa1a8">${reset}</text></g>`
+  }
 
   const valve = (x: number, y: number) =>
     `<path d="M${x - 14} ${y - 11} L${x + 14} ${y + 11} V${y - 11} L${x - 14} ${y + 11} Z" fill="#22c03e" stroke="#1b1d1f" stroke-width="2"/><line x1="${x}" y1="${y}" x2="${x}" y2="${y - 22}" stroke="#1b1d1f" stroke-width="3"/><rect x="${x - 9}" y="${y - 30}" width="18" height="9" fill="#5a6066"/>`
@@ -254,8 +286,8 @@ ${liquid}
 <text x="1442" y="${top + 22}" font-family="Arial, Helvetica, sans-serif" font-size="13" fill="#c8c8c8">LT-101 LEVEL</text>
 <text x="1568" y="${top + 66}" text-anchor="end" font-family="Consolas, monospace" font-size="34" font-weight="700" fill="${status}">${readout}</text>
 <text x="1568" y="${top + 86}" text-anchor="end" font-family="Arial, Helvetica, sans-serif" font-size="13" fill="#9aa0a6">% CONTEXT</text>
-${numeric(1446, 380, 'CS-101 CONSIST.', '3.42', '%')}
-${numeric(1446, 450, 'AG-101 SPEED', '1780', 'RPM')}
+${gauge(1446, 380, 'RL-5H  5-HOUR LIMIT', limits.five, resetLabel(limits.fiveReset, false))}
+${gauge(1446, 476, 'RL-7D  WEEKLY LIMIT', limits.week, resetLabel(limits.weekReset, true))}
 
 <!-- footer -->
 <rect x="0" y="866" width="1600" height="34" fill="#0d0f11"/>
@@ -275,6 +307,34 @@ function cow(x: number, y: number, s: number, flip: boolean, cls = ''): string {
   <path d="M6 -26 q10 -6 14 2 q-2 9 -12 6 z" fill="#141a20"/>
   <g transform="rotate(24 26 -32)"><rect x="22" y="-40" width="17" height="15" rx="5" fill="#d3dcdf"/><rect x="34" y="-34" width="8" height="9" rx="3" fill="#c79ea0"/><path d="M24 -40 l-3 -5 M29 -40 l2 -5" stroke="#aeb9be" stroke-width="2"/></g>
 </g></g></g>`
+}
+
+// A little green cowboy, feet at (x, y), facing right unless flipped, with a
+// lasso spinning over his head. `cls` carries the herding drift.
+function alien(x: number, y: number, s: number, flip: boolean, cls: string, delay: number): string {
+  const sx = flip ? -s : s
+  const skin = '#7ee36b'
+  const shade = '#4fae47'
+
+  return `<g transform="translate(${x} ${y})"><g class="${cls}" style="animation-delay:${delay}s"><g class="trot" style="animation-delay:${delay}s"><g transform="scale(${sx} ${s})">
+  <rect x="-7" y="-20" width="5" height="18" fill="${shade}"/><rect x="2" y="-20" width="5" height="18" fill="${skin}"/>
+  <rect x="-9" y="-4" width="8" height="5" rx="1" fill="#5b3a1c"/><rect x="1" y="-4" width="9" height="5" rx="1" fill="#6e4723"/>
+  <rect x="-10" y="-44" width="20" height="27" rx="8" fill="${skin}"/>
+  <path d="M-10 -36 h20 v8 h-20 z" fill="#8a5a2b"/>
+  <path d="M-7 -44 h14 l-7 9 z" fill="#c8322f"/>
+  <path d="M-8 -40 q-8 10 -4 20" fill="none" stroke="${skin}" stroke-width="4" stroke-linecap="round"/>
+  <ellipse cx="0" cy="-57" rx="14" ry="12" fill="${skin}"/>
+  <ellipse cx="0" cy="-48" rx="7" ry="4" fill="${skin}"/>
+  <ellipse cx="0" cy="-57" rx="4" ry="6.5" fill="#0b1014" transform="rotate(-18 0 -57)"/>
+  <ellipse cx="9" cy="-57" rx="4" ry="6.5" fill="#0b1014" transform="rotate(18 9 -57)"/>
+  <circle cx="1" cy="-59" r="1.3" fill="#ffffff"/><circle cx="10" cy="-59" r="1.3" fill="#ffffff"/>
+  <path d="M-12 -67 q0 -16 12 -16 q12 0 12 16 z" fill="#8a5a2b"/>
+  <rect x="-12" y="-71" width="24" height="4" fill="#3b2412"/>
+  <ellipse cx="0" cy="-67" rx="23" ry="4.5" fill="#6e4723"/>
+  <path d="M8 -40 L20 -66" stroke="${skin}" stroke-width="4" stroke-linecap="round"/>
+  <path d="M20 -66 q4 -8 6 -12" fill="none" stroke="#d9b77a" stroke-width="2"/>
+  <g transform="translate(26 -84)"><ellipse class="lasso" cx="0" cy="0" rx="24" ry="6" fill="none" stroke="#d9b77a" stroke-width="2.5"/></g>
+</g></g></g></g>`
 }
 
 function ufoScene(raw: number | null): string {
@@ -333,10 +393,17 @@ function ufoScene(raw: number | null): string {
     [904, 802, 0.9, false],
     [1556, 804, 0.9, true],
   ]
+  // The cows left in the field face the beam and get pushed toward it.
   const field = slots
     .slice(taken)
-    .map(([x, y, s, f]) => cow(x, y, s, f))
+    .map(([x, y, s]) => cow(x, y, s, x > 1250, x < 1250 ? 'push-l' : 'push-r'))
     .join('')
+  // Cowboy aliens work the herd from both flanks.
+  const posse = [
+    alien(830, 846, 1.05, false, 'push-l', 0),
+    alien(968, 892, 1.2, false, 'push-l', -1.7),
+    alien(1548, 884, 1.15, true, 'push-r', -0.9),
+  ].join('')
   // More context, more cows in the beam at once: 1 at the start, 5 near full.
   const beamed = p > 0 ? Math.min(5, 1 + Math.floor(p / 20)) : 0
   const herd: [number, number, boolean][] = [
@@ -382,6 +449,14 @@ function ufoScene(raw: number | null): string {
   .lift { transform-box: view-box; transform-origin: 1250px 262px; animation: lift ${liftSeconds}s ease-in infinite; }
   .tumble { transform-box: fill-box; transform-origin: center; animation: tumble 2.8s ease-in-out infinite; }
   .wobble { transform-box: view-box; transform-origin: 0px 0px; animation: wobble ${wobbleSeconds}s ease-in-out infinite; }
+  .push-l { animation: pushl 6s ease-in-out infinite; }
+  .push-r { animation: pushr 6s ease-in-out infinite; }
+  .trot { animation: trot 0.6s ease-in-out infinite; }
+  .lasso { transform-box: fill-box; transform-origin: center; animation: lasso 1.1s linear infinite; }
+  @keyframes pushl { 0%, 100% { transform: translateX(0px); } 50% { transform: translateX(34px); } }
+  @keyframes pushr { 0%, 100% { transform: translateX(0px); } 50% { transform: translateX(-34px); } }
+  @keyframes trot { 0%, 100% { transform: translateY(0px); } 50% { transform: translateY(-3px); } }
+  @keyframes lasso { 0% { transform: scaleX(1); } 25% { transform: scaleX(0.35); } 50% { transform: scaleX(-1); } 75% { transform: scaleX(0.35); } 100% { transform: scaleX(1); } }
   @keyframes tw { 0%, 100% { opacity: 0.35; } 50% { opacity: 1; } }
   @keyframes hover { 0%, 100% { transform: translateY(0px); } 50% { transform: translateY(-10px); } }
   @keyframes beam { 0%, 100% { opacity: 0.72; } 50% { opacity: 1; } }
@@ -461,8 +536,9 @@ ${frontPines}
 </g>
 <ellipse class="pool" cx="1250" cy="818" rx="170" ry="22" fill="${lamp}" opacity="0.35"/>
 
-<!-- cows -->
+<!-- cows and the posse -->
 ${field}
+${posse}
 ${lifting}
 
 <!-- ufo -->
@@ -490,7 +566,7 @@ let applied: Scene | null = null
 // functions declared at the top of the module.
 async function apply($: EngineInterface) {
   const mode = await read($, modeAtom)
-  const scene = pick(mode, await $.clock.now())
+  const scene = pick(mode)
   if (scene === applied) {
     return
   }
@@ -502,8 +578,6 @@ async function apply($: EngineInterface) {
 }
 
 export const register: Register = on => {
-  let ticking = false
-
   on('session.start', async ($, e, next) => {
     for (const line of [...hmiColors.problems, ...ufoColors.problems]) {
       if (line.startsWith("Desktop won't paint")) {
@@ -512,22 +586,16 @@ export const register: Register = on => {
     }
     await $.command.register({
       name: 'scene',
-      description: 'Cycle the backdrop: auto, hmi, ufo (or name one)',
+      description: 'Switch the backdrop between hmi and ufo (or name one)',
     })
     // Seed the level now so the readout isn't blank until the next measure.
-    const { context } = await $.session.usage()
+    const { context, rateLimits } = await $.session.usage()
     if (context.percent !== undefined) {
       await update($, percentAtom, () => context.percent ?? null)
     }
+    await update($, limitsAtom, () => toLimits(rateLimits))
     applied = null
     await apply($)
-    if (!ticking) {
-      ticking = true
-      // Auto mode follows the clock, so look again each minute.
-      $.clock.every(60_000, () => {
-        void apply($)
-      })
-    }
 
     return next(e)
   })
@@ -537,6 +605,9 @@ export const register: Register = on => {
       const pct = e.context.percent ?? null
       await update($, percentAtom, () => pct)
     }
+    if (e.changed.includes('rateLimits')) {
+      await update($, limitsAtom, () => toLimits(e.rateLimits))
+    }
     await apply($)
 
     return next(e)
@@ -545,14 +616,7 @@ export const register: Register = on => {
   on('command.run', { command: 'scene' }, async ($, e) => {
     const arg = e.args.trim().toLowerCase()
     const current = await read($, modeAtom)
-    const chosen: SceneMode =
-      arg === 'auto' || arg === 'hmi' || arg === 'ufo'
-        ? arg
-        : current === 'auto'
-          ? 'hmi'
-          : current === 'hmi'
-            ? 'ufo'
-            : 'auto'
+    const chosen: SceneMode = arg === 'hmi' || arg === 'ufo' ? arg : pick(current) === 'hmi' ? 'ufo' : 'hmi'
     await update($, modeAtom, () => chosen)
     await apply($)
 
@@ -573,7 +637,7 @@ export const register: Register = on => {
       const shown = pct === null ? 'no reading yet' : `${pct}%`
       return (
         <Svg
-          source={hmiScene(pct)}
+          source={hmiScene(pct, await read($, limitsAtom))}
           alt={`HMI screen: stock blend chest TK-101 at ${shown} context level, agitator running`}
           isInteractive
         />
@@ -595,8 +659,9 @@ export const register: Register = on => {
     }
     const mode = await read($, modeAtom)
     const { Box, Button, Text } = $.ui.resolve(e)
-    const label = mode === 'auto' ? 'Auto' : mode === 'hmi' ? 'HMI' : 'UFO'
-    const cycle: SceneMode = mode === 'auto' ? 'hmi' : mode === 'hmi' ? 'ufo' : 'auto'
+    const isUfo = pick(mode) === 'ufo'
+    const label = isUfo ? 'UFO' : 'HMI'
+    const cycle: SceneMode = isUfo ? 'hmi' : 'ufo'
 
     return (
       <Box>
